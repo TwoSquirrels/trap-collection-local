@@ -99,5 +99,10 @@
     "vite": "^7.1.9",
     "vite-plugin-electron": "^0.29.0",
     "vite-plugin-electron-renderer": "^0.14.6"
+  },
+  "allowScripts": {
+    "electron@38.4.0": true,
+    "esbuild@0.25.11": true,
+    "electron-winstaller@5.4.0": true
   }
 }

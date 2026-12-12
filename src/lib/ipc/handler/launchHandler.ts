@@ -2,11 +2,12 @@ import childProcess from 'child_process';
 import path from 'path';
 import { BrowserWindow } from 'electron';
 import { ipcMain } from '@/common/typedIpc';
+import { isKoudaisai } from '@/config';
+import { patchPlayLogEnd, postPlayLog } from '@/lib/axios';
 import launchedGames from '@/lib/launchedGames';
+import { isLocalEdition, resolveLocalEditionGames } from '@/lib/localEditions';
 import store from '@/lib/store';
 import { generateAbsolutePath } from '@/lib/utils/generatePaths';
-import { patchPlayLogEnd, postPlayLog } from '@/lib/axios';
-import { isKoudaisai } from '@/config';
 
 export const launchHandler = async (
   window: BrowserWindow | null
@@ -19,9 +20,14 @@ export const launchHandler = async (
     if (platform !== 'win32' && platform !== 'darwin') {
       return;
     }
-    const gameInfo = store
-      .get('gameInfo')
-      .find((gameInfo) => gameInfo.version.id === versionId);
+    const local = isLocalEdition(editionId);
+    const gameInfo: TraPCollection.LocalGameInfo | undefined = local
+      ? resolveLocalEditionGames(editionId).find(
+          (item) => item.versionId === versionId
+        )?.game
+      : store
+          .get('gameInfo')
+          .find((gameInfo) => gameInfo.version.id === versionId);
     if (!gameInfo) {
       return;
     }
@@ -31,17 +37,26 @@ export const launchHandler = async (
 
     const {
       data: { playLogID },
-    } = isKoudaisai
-      ? await postPlayLog(editionId, gameInfo.id, versionId, new Date())
-      : { data: { playLogID: null } };
+    } =
+      !local && isKoudaisai && gameInfo.id
+        ? await postPlayLog(editionId, gameInfo.id, versionId, new Date())
+        : { data: { playLogID: null } };
 
+    let closed = false;
     const launchedGame = {
       process: cp,
       closeHandler: async () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
         launchedGames.remove(launchedGame);
-        window.maximize();
-        if (isKoudaisai && playLogID)
+        if (!window.isDestroyed()) {
+          window.maximize();
+        }
+        if (!local && isKoudaisai && playLogID && gameInfo.id) {
           await patchPlayLogEnd(editionId, gameInfo.id, playLogID, new Date());
+        }
       },
     };
 
@@ -52,6 +67,10 @@ export const launchHandler = async (
     }
     if (cp) {
       launchedGames.add(launchedGame);
+      cp.on('error', (error) => {
+        console.error('Failed to launch game:', error);
+        launchedGame.closeHandler();
+      });
       cp.on('close', launchedGame.closeHandler);
     }
   });
@@ -59,11 +78,20 @@ export const launchHandler = async (
 
 export default launchHandler;
 
-const getEntryPointDirname = (versionId: string, entryPoint: string) => {
-  const abs = generateAbsolutePath(
-    path.join('games', versionId, 'dist', entryPoint)
-  );
-  return path.dirname(abs);
+const resolveEntryPath = (
+  gameInfo: TraPCollection.LocalGameInfo,
+  entryPoint: string
+): string => {
+  if (path.isAbsolute(entryPoint)) {
+    return entryPoint;
+  }
+  const versionId = gameInfo.version?.id;
+  if (versionId) {
+    return generateAbsolutePath(
+      path.join('games', versionId, 'dist', entryPoint)
+    );
+  }
+  return generateAbsolutePath(entryPoint);
 };
 
 const launchBrowserApp = (url: string) => {
@@ -98,7 +126,7 @@ const launchBrowserApp = (url: string) => {
 const launch: Record<
   TraPCollection.Platform,
   (
-    gameInfo: TraPCollection.GameInfo
+    gameInfo: TraPCollection.LocalGameInfo
   ) => childProcess.ChildProcess | BrowserWindow
 > = {
   win32: (gameInfo) => {
@@ -106,28 +134,40 @@ const launch: Record<
       case 'url':
         return launchBrowserApp(gameInfo.info.url);
       case 'app': {
-        return childProcess.exec(
-          `powershell /c "& './${path.basename(gameInfo.info.entryPoint)}'"`,
+        const absEntryPath = resolveEntryPath(
+          gameInfo,
+          gameInfo.info.entryPoint
+        );
+        const ext = path.extname(absEntryPath).toLowerCase();
+        if (ext === '.bat' || ext === '.cmd') {
+          return childProcess.spawn(
+            process.env.ComSpec ?? 'cmd.exe',
+            ['/c', absEntryPath],
+            {
+              stdio: 'ignore',
+              cwd: path.dirname(absEntryPath),
+            }
+          );
+        }
+        return childProcess.spawn(absEntryPath, [], {
+          stdio: 'ignore',
+          cwd: path.dirname(absEntryPath),
+        });
+      }
+      case 'jar': {
+        const absEntryPath = resolveEntryPath(
+          gameInfo,
+          gameInfo.info.entryPoint
+        );
+        return childProcess.spawn(
+          'javaw',
+          ['-jar', path.basename(absEntryPath)],
           {
-            cwd: getEntryPointDirname(
-              gameInfo.version.id,
-              gameInfo.info.entryPoint
-            ),
+            stdio: 'ignore',
+            cwd: path.dirname(absEntryPath),
           }
         );
       }
-      case 'jar':
-        return childProcess.spawn(
-          `javaw`,
-          ['-jar', path.basename(gameInfo.info.entryPoint)],
-          {
-            stdio: 'ignore',
-            cwd: getEntryPointDirname(
-              gameInfo.version.id,
-              gameInfo.info.entryPoint
-            ),
-          }
-        );
     }
   },
   darwin: (gameInfo) => {
@@ -135,29 +175,13 @@ const launch: Record<
       case 'url':
         return launchBrowserApp(gameInfo.info.url);
       case 'app':
-        return childProcess.spawn('open', [
-          '-W',
-          generateAbsolutePath(
-            path.join(
-              'games',
-              gameInfo.version.id,
-              'dist',
-              gameInfo.info.entryPoint
-            )
-          ),
-        ]);
-      case 'jar':
-        return childProcess.spawn('open', [
-          '-W',
-          generateAbsolutePath(
-            path.join(
-              'games',
-              gameInfo.version.id,
-              'dist',
-              gameInfo.info.entryPoint
-            )
-          ),
-        ]);
+      case 'jar': {
+        const absEntryPath = resolveEntryPath(
+          gameInfo,
+          gameInfo.info.entryPoint
+        );
+        return childProcess.spawn('open', ['-W', absEntryPath]);
+      }
     }
   },
 };

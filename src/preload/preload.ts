@@ -6,8 +6,8 @@ const api: TraPCollection.API = {
     launch: async (launchTarget, editionId) => {
       return await ipcRenderer.invoke('launch', launchTarget, editionId);
     },
-    getGameInfo: async () => {
-      return await ipcRenderer.invoke('getGameInfo');
+    getGameInfo: async (localEditionId) => {
+      return await ipcRenderer.invoke('getGameInfo', localEditionId);
     },
     checkJava: async () => {
       return await ipcRenderer.invoke('checkJava');

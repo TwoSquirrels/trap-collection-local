@@ -1,5 +1,6 @@
 import { ipcMain } from '@/common/typedIpc';
 import { getEditionInfo, postLauncherLogin } from '@/lib/axios';
+import { getLocalEditions } from '@/lib/localEditions';
 import store from '@/lib/store';
 
 export const getEditionsHandler = (): void => {
@@ -7,25 +8,21 @@ export const getEditionsHandler = (): void => {
     const launcherVersions = store.get('launcherVersions') ?? [];
     const launcherVersionsWithName = await Promise.all(
       launcherVersions.map(async (launcherVersion) => {
-        await postLauncherLogin(launcherVersion.productKey)
-          .then(({ data }) => {
-            store.set('token', data.accessToken);
-          })
-          .catch((e) => {
-            if (400 <= e.response?.status && e.response?.status < 500) {
-              return;
-            }
-            throw new Error('network error');
-          });
-        const editionInfo = await getEditionInfo();
-        return {
-          id: launcherVersion.id,
-          productKey: launcherVersion.productKey,
-          name: editionInfo.data.name,
-        };
+        try {
+          const { data } = await postLauncherLogin(launcherVersion.productKey);
+          store.set('token', data.accessToken);
+          const editionInfo = await getEditionInfo();
+          return {
+            id: launcherVersion.id,
+            productKey: launcherVersion.productKey,
+            name: editionInfo.data.name,
+          };
+        } catch {
+          return launcherVersion;
+        }
       })
     );
     store.set('launcherVersions', launcherVersionsWithName);
-    return launcherVersionsWithName;
+    return [...launcherVersionsWithName, ...getLocalEditions()];
   });
 };

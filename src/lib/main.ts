@@ -2,11 +2,8 @@ import { app, BrowserWindow, protocol } from 'electron';
 import path from 'path';
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
-import logger from 'electron-log';
-import { updateElectronApp, UpdateSourceType } from 'update-electron-app';
 import { detectSeated } from './utils/detectSeated';
 import { ipcMain } from '@/common/typedIpc';
-import { isKoudaisai } from '@/config';
 import ipcListener from '@/lib/ipc/ipcListener';
 import launchedGames from './launchedGames';
 
@@ -132,22 +129,3 @@ app.on('activate', () => {
 
 // In this file you can include the rest of your app's specific main process
 // code. You can also put them in separate files and import them here.
-// const server = 'https://update.electronjs.org';
-// const feed = `${server}/traPtitech/trap-collection-launcher/${
-//   process.platform
-// }-${process.arch}/${app.getVersion()}`;
-// autoUpdater.setFeedURL({ url: feed });
-
-// setInterval(() => {
-//   autoUpdater.checkForUpdates();
-// }, 30 * 60 * 1000);
-
-if (!isKoudaisai) {
-  updateElectronApp({
-    logger: logger,
-    updateSource: {
-      type: UpdateSourceType.ElectronPublicUpdateService,
-      repo: 'traPtitech/trap-collection-launcher',
-    },
-  });
-}

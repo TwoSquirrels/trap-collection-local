@@ -45,6 +45,16 @@ const BackgroundVideo = styled(Video)`
   transition: opacity ${(props) => props.theme.duration.normal} ease-out;
 `;
 
+const BackgroundPoster = styled(Img)`
+  position: absolute;
+  top: 0;
+  left: 0;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  transition: opacity ${(props) => props.theme.duration.normal} ease-out;
+`;
+
 const VideoOverlay = styled(Div)`
   position: absolute;
   top: 0;
@@ -177,10 +187,16 @@ const GameSelect = ({ koudaisai }: Props) => {
   const onBrowserWindowBlur = () => {
     videoElement.current?.pause();
   };
+  const fetchGameInfos = async () => {
+    const res = await window.TraPCollectionAPI.invoke.getGameInfo(
+      edition?.isLocal ? edition.id : undefined
+    );
+    setGameInfos(res);
+  };
+
   useEffect(() => {
     (async () => {
-      const res = await window.TraPCollectionAPI.invoke.getGameInfo();
-      setGameInfos(res);
+      await fetchGameInfos();
 
       window.TraPCollectionAPI.on.onBrowserWindowFocus(onBrowserWindowFocus);
       window.TraPCollectionAPI.on.onBrowserWindowBlur(onBrowserWindowBlur);
@@ -194,23 +210,35 @@ const GameSelect = ({ koudaisai }: Props) => {
         onBrowserWindowBlur
       );
     };
-  }, []);
+  }, [edition]);
 
   const menuItems = [
-    {
-      text: 'プロダクトキーの確認',
-      onClick: () => {
-        setIsOpenMenu(false);
-        setOpenedModal('productKey');
-      },
-    },
+    ...(edition?.isLocal
+      ? [
+          {
+            text: '再読み込み',
+            onClick: () => {
+              setIsOpenMenu(false);
+              fetchGameInfos();
+            },
+          },
+        ]
+      : [
+          {
+            text: 'プロダクトキーの確認',
+            onClick: () => {
+              setIsOpenMenu(false);
+              setOpenedModal('productKey');
+            },
+          },
+        ]),
     {
       text: 'エディションの切り替え',
       onClick: () => {
         navigate && navigate('productKeySelect');
       },
     },
-    ...(koudaisai
+    ...(!edition?.isLocal && koudaisai
       ? [
           {
             text: '座席番号の送信',
@@ -258,16 +286,22 @@ const GameSelect = ({ koudaisai }: Props) => {
             }}
           >
             <VideoWrapper>
-              <BackgroundVideo
-                ref={videoElement}
-                src={
-                  gameInfos[mod(selectedGame, gameInfos.length)]?.video ?? ''
-                }
-                poster={gameInfos[mod(selectedGame, gameInfos.length)]?.poster}
-                autoPlay
-                loop
-                controls={false}
-              />
+              {gameInfos[mod(selectedGame, gameInfos.length)]?.video ? (
+                <BackgroundVideo
+                  ref={videoElement}
+                  src={gameInfos[mod(selectedGame, gameInfos.length)]?.video}
+                  poster={
+                    gameInfos[mod(selectedGame, gameInfos.length)]?.poster
+                  }
+                  autoPlay
+                  loop
+                  controls={false}
+                />
+              ) : (
+                <BackgroundPoster
+                  src={gameInfos[mod(selectedGame, gameInfos.length)]?.poster}
+                />
+              )}
             </VideoWrapper>
             <VideoOverlay />
             <SelectorBackGround />

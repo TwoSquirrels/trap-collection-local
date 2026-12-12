@@ -159,11 +159,13 @@ const ProductKeySelect = () => {
               key={i}
               onClick={() => {
                 setEdition(edition);
-                navigate && navigate('title');
+                navigate && navigate(edition.isLocal ? 'gameSelect' : 'title');
               }}
             >
               <EditionName>{edition.name}</EditionName>
-              <ProductKey>{edition.productKey}</ProductKey>
+              <ProductKey>
+                {edition.isLocal ? 'ローカル' : edition.productKey}
+              </ProductKey>
             </ProductKeyContainer>
           );
         })}

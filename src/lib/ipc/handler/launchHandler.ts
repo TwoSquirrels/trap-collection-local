@@ -21,27 +21,31 @@ export const launchHandler = async (
       return;
     }
     const local = isLocalEdition(editionId);
-    const gameInfo: TraPCollection.LocalGameInfo | undefined = local
+    const resolved = local
       ? resolveLocalEditionGames(editionId).find(
           (item) => item.versionId === versionId
-        )?.game
-      : store
-          .get('gameInfo')
-          .find((gameInfo) => gameInfo.version.id === versionId);
-    if (!gameInfo) {
+        )
+      : (() => {
+          const found = store
+            .get('gameInfo')
+            .find((gameInfo) => gameInfo.version.id === versionId);
+          return found
+            ? {
+                versionId: found.version.id,
+                game: found,
+                fromOfficialStore: true,
+              }
+            : undefined;
+        })();
+    if (!resolved) {
       return;
     }
+    const { game: gameInfo, fromOfficialStore } = resolved;
 
-    const cp = launch[platform](gameInfo);
+    const cp = launch[platform](gameInfo, fromOfficialStore);
     window.minimize();
 
-    const {
-      data: { playLogID },
-    } =
-      !local && isKoudaisai && gameInfo.id
-        ? await postPlayLog(editionId, gameInfo.id, versionId, new Date())
-        : { data: { playLogID: null } };
-
+    let playLogIdPromise: Promise<string | null> = Promise.resolve(null);
     let closed = false;
     const launchedGame = {
       process: cp,
@@ -54,6 +58,7 @@ export const launchHandler = async (
         if (!window.isDestroyed()) {
           window.maximize();
         }
+        const playLogID = await playLogIdPromise;
         if (!local && isKoudaisai && playLogID && gameInfo.id) {
           await patchPlayLogEnd(editionId, gameInfo.id, playLogID, new Date());
         }
@@ -63,15 +68,24 @@ export const launchHandler = async (
     if (cp instanceof BrowserWindow) {
       launchedGames.add(launchedGame);
       cp.on('close', launchedGame.closeHandler);
-      return;
-    }
-    if (cp) {
+    } else if (cp) {
       launchedGames.add(launchedGame);
       cp.on('error', (error) => {
         console.error('Failed to launch game:', error);
         launchedGame.closeHandler();
       });
       cp.on('close', launchedGame.closeHandler);
+    }
+
+    if (!local && isKoudaisai && gameInfo.id) {
+      playLogIdPromise = postPlayLog(
+        editionId,
+        gameInfo.id,
+        versionId,
+        new Date()
+      )
+        .then(({ data }) => data.playLogID)
+        .catch(() => null);
     }
   });
 };
@@ -80,15 +94,15 @@ export default launchHandler;
 
 const resolveEntryPath = (
   gameInfo: TraPCollection.LocalGameInfo,
-  entryPoint: string
+  entryPoint: string,
+  fromOfficialStore: boolean
 ): string => {
   if (path.isAbsolute(entryPoint)) {
     return entryPoint;
   }
-  const versionId = gameInfo.version?.id;
-  if (versionId) {
+  if (fromOfficialStore && gameInfo.version?.id) {
     return generateAbsolutePath(
-      path.join('games', versionId, 'dist', entryPoint)
+      path.join('games', gameInfo.version.id, 'dist', entryPoint)
     );
   }
   return generateAbsolutePath(entryPoint);
@@ -126,26 +140,29 @@ const launchBrowserApp = (url: string) => {
 const launch: Record<
   TraPCollection.Platform,
   (
-    gameInfo: TraPCollection.LocalGameInfo
+    gameInfo: TraPCollection.LocalGameInfo,
+    fromOfficialStore: boolean
   ) => childProcess.ChildProcess | BrowserWindow
 > = {
-  win32: (gameInfo) => {
+  win32: (gameInfo, fromOfficialStore) => {
     switch (gameInfo.info.type) {
       case 'url':
         return launchBrowserApp(gameInfo.info.url);
       case 'app': {
         const absEntryPath = resolveEntryPath(
           gameInfo,
-          gameInfo.info.entryPoint
+          gameInfo.info.entryPoint,
+          fromOfficialStore
         );
         const ext = path.extname(absEntryPath).toLowerCase();
         if (ext === '.bat' || ext === '.cmd') {
           return childProcess.spawn(
             process.env.ComSpec ?? 'cmd.exe',
-            ['/c', absEntryPath],
+            ['/d', '/s', '/c', `"${absEntryPath}"`],
             {
               stdio: 'ignore',
               cwd: path.dirname(absEntryPath),
+              windowsVerbatimArguments: true,
             }
           );
         }
@@ -157,7 +174,8 @@ const launch: Record<
       case 'jar': {
         const absEntryPath = resolveEntryPath(
           gameInfo,
-          gameInfo.info.entryPoint
+          gameInfo.info.entryPoint,
+          fromOfficialStore
         );
         return childProcess.spawn(
           'javaw',
@@ -170,7 +188,7 @@ const launch: Record<
       }
     }
   },
-  darwin: (gameInfo) => {
+  darwin: (gameInfo, fromOfficialStore) => {
     switch (gameInfo.info.type) {
       case 'url':
         return launchBrowserApp(gameInfo.info.url);
@@ -178,7 +196,8 @@ const launch: Record<
       case 'jar': {
         const absEntryPath = resolveEntryPath(
           gameInfo,
-          gameInfo.info.entryPoint
+          gameInfo.info.entryPoint,
+          fromOfficialStore
         );
         return childProcess.spawn('open', ['-W', absEntryPath]);
       }

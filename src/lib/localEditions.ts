@@ -1,27 +1,99 @@
+import fs from 'fs';
 import path from 'path';
-import StoreImport from 'electron-store';
+import { app } from 'electron';
 import { localStoreName } from '@/config';
 import store from '@/lib/store';
 import { generateAbsolutePath } from '@/lib/utils/generatePaths';
 
-const Store = ((StoreImport as unknown as { default?: typeof StoreImport })
-  .default ?? StoreImport) as typeof StoreImport;
+const getLocalConfigPath = (): string =>
+  path.join(app.getPath('userData'), `${localStoreName}.json`);
 
-type LocalStoreSchema = {
-  localEditions: TraPCollection.LocalEdition[];
+let initialized = false;
+
+const ensureLocalConfigFile = (configPath: string): void => {
+  if (initialized) {
+    return;
+  }
+  initialized = true;
+  if (fs.existsSync(configPath)) {
+    return;
+  }
+  try {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(
+      configPath,
+      `${JSON.stringify({ localEditions: [] }, null, 2)}\n`,
+      'utf8'
+    );
+  } catch (error) {
+    console.error('Failed to initialize local config file:', error);
+  }
 };
 
-const localStore = new Store<LocalStoreSchema>({
-  defaults: {
-    localEditions: [],
-  },
-  watch: true,
-  name: localStoreName,
-});
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isValidLocalGameInfo = (
+  value: unknown
+): value is TraPCollection.LocalGameInfo => {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (typeof value.name !== 'string') {
+    return false;
+  }
+  if (!isRecord(value.poster) || typeof value.poster.path !== 'string') {
+    return false;
+  }
+  if (
+    value.video !== undefined &&
+    (!isRecord(value.video) || typeof value.video.path !== 'string')
+  ) {
+    return false;
+  }
+  if (!isRecord(value.info) || typeof value.info.type !== 'string') {
+    return false;
+  }
+  if (value.info.type === 'app' || value.info.type === 'jar') {
+    return typeof value.info.entryPoint === 'string';
+  }
+  if (value.info.type === 'url') {
+    return typeof value.info.url === 'string';
+  }
+  return false;
+};
+
+const isValidLocalEdition = (
+  value: unknown
+): value is TraPCollection.LocalEdition => {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return typeof value.name === 'string' && Array.isArray(value.games);
+};
 
 const readRawLocalEditions = (): TraPCollection.LocalEdition[] => {
-  const editions = localStore.get('localEditions');
-  return Array.isArray(editions) ? editions : [];
+  const configPath = getLocalConfigPath();
+  ensureLocalConfigFile(configPath);
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !Array.isArray(parsed.localEditions)) {
+      return [];
+    }
+    return parsed.localEditions.filter(
+      (item): item is TraPCollection.LocalEdition => {
+        if (!isValidLocalEdition(item)) {
+          console.warn('Skipping invalid localEdition entry in local config');
+          return false;
+        }
+        return true;
+      }
+    );
+  } catch (error) {
+    console.error(`Failed to read ${configPath}:`, error);
+    return [];
+  }
 };
 
 const getLocalEditionId = (
@@ -47,6 +119,7 @@ export const isLocalEdition = (editionId: string): boolean => {
 export type ResolvedLocalGame = {
   versionId: string;
   game: TraPCollection.LocalGameInfo;
+  fromOfficialStore: boolean;
 };
 
 export const resolveLocalEditionGames = (
@@ -55,7 +128,7 @@ export const resolveLocalEditionGames = (
   const edition = readRawLocalEditions().find(
     (item, index) => getLocalEditionId(item, index) === editionId
   );
-  if (!edition || !Array.isArray(edition.games)) {
+  if (!edition) {
     return [];
   }
 
@@ -63,12 +136,27 @@ export const resolveLocalEditionGames = (
   return edition.games.flatMap((entry, index): ResolvedLocalGame[] => {
     if (typeof entry === 'string') {
       const found = storedGames.find((g) => g.version.id === entry);
-      return found ? [{ versionId: found.version.id, game: found }] : [];
+      return found
+        ? [
+            {
+              versionId: found.version.id,
+              game: found,
+              fromOfficialStore: true,
+            },
+          ]
+        : [];
+    }
+    if (!isValidLocalGameInfo(entry)) {
+      console.warn(
+        `Skipping invalid game entry at index ${index} in local edition "${edition.name}"`
+      );
+      return [];
     }
     return [
       {
         versionId: entry.version?.id ?? `local-${editionId}-${index}`,
         game: entry,
+        fromOfficialStore: false,
       },
     ];
   });
@@ -103,11 +191,12 @@ export const isAllowedMediaPath = (filePath: string): boolean => {
   if (store.get('gameInfo').some((game) => matchesGameMedia(game, target))) {
     return true;
   }
-  return readRawLocalEditions().some(
-    (edition) =>
-      Array.isArray(edition.games) &&
-      edition.games.some(
-        (entry) => typeof entry !== 'string' && matchesGameMedia(entry, target)
-      )
+  return readRawLocalEditions().some((edition) =>
+    edition.games.some(
+      (entry) =>
+        typeof entry !== 'string' &&
+        isValidLocalGameInfo(entry) &&
+        matchesGameMedia(entry, target)
+    )
   );
 };

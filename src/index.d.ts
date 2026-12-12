@@ -10,7 +10,7 @@ declare namespace TraPCollection {
     openQuestionnaire(): Promise<void>;
     openHomePage(): Promise<void>;
     openJavaDownloadPage(): Promise<void>;
-    getGameInfo(): Promise<RendererGameInfo[]>;
+    getGameInfo(localEditionId?: string): Promise<RendererGameInfo[]>;
     checkJava(): Promise<boolean>;
     getEditions(): Promise<LauncherVersion[]>;
     getCurrentEdition(): Promise<LauncherVersion | null>;
@@ -94,10 +94,49 @@ declare namespace TraPCollection {
 
   type GameInfos = GameInfo[];
 
+  type LocalGameInfo = {
+    id?: string;
+    name: string;
+    createdAt?: string;
+    version?: {
+      id?: string;
+      name?: string;
+      description?: string;
+      createdAt?: string;
+    };
+    description?: string;
+    video?: {
+      path: string;
+      updateAt?: string;
+    };
+    poster: {
+      path: string;
+      updateAt?: string;
+    };
+    info:
+      | {
+          type: 'app' | 'jar';
+          entryPoint: string;
+          updateAt?: string;
+        }
+      | {
+          type: 'url';
+          url: string;
+          updateAt?: string;
+        };
+  };
+
+  type LocalEdition = {
+    id?: string;
+    name: string;
+    games: (string | LocalGameInfo)[];
+  };
+
   type LauncherVersion = {
     id: string;
     productKey: string;
     name?: string;
+    isLocal?: boolean;
   };
 
   type LauncherVersions = LauncherVersion[];

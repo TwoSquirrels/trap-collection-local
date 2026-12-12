@@ -15,3 +15,4 @@ export const homePageUrl = 'https://trap.jp/';
 export const javaDownloadPageUrl = 'https://www.java.com/ja/download/';
 
 export const electronStoreName = process.env.ELECTRON_STORE_NAME || 'config';
+export const localStoreName = process.env.LOCAL_STORE_NAME || 'config_local';

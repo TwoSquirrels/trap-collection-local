@@ -20,12 +20,23 @@ export const generateLocalPath = (
   }
 };
 
+export const LOCAL_MEDIA_SCHEME = 'local-media';
+
 /**
  * リソースの絶対パスを生成する
+ * すでに絶対パスの場合はそのまま返す
  * @param localPath
  * @example
  * generateAbsolutePath(localPath) // 'C:/Users/Username/AppData/Roaming/trap-collection/contents'
  */
 export const generateAbsolutePath = (localPath: string): string => {
+  if (path.isAbsolute(localPath)) {
+    return localPath;
+  }
   return path.join(app.getPath('userData'), 'contents', localPath);
+};
+
+export const toLocalMediaUrl = (filePath: string): string => {
+  const absPath = generateAbsolutePath(filePath);
+  return `${LOCAL_MEDIA_SCHEME}://file?path=${encodeURIComponent(absPath)}`;
 };
